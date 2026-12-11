@@ -515,6 +515,112 @@ def page_selection() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Model Performance
+# ---------------------------------------------------------------------------
+
+def page_performance() -> None:
+    header(
+        "Step 03",
+        "Model Performance",
+        "Random Forest and XGBoost, tuned by randomized search over K-fold CV, on "
+        "both the full 200 features and the selected subset. Test metrics come "
+        "from the 20% split held out from the start and scored exactly once.",
+    )
+
+    res = get_csv("tree_model_results.csv", index_col=None)
+    if res is None:
+        st.error("`tree_model_results.csv` not found. Run notebook 03.")
+        return
+
+    tag = st.radio(
+        "Target", ["PD", "LGD"], horizontal=True, key="target_models",
+        format_func=lambda t: f"{t} · {'Default_Probability' if t == 'PD' else 'Loss_Given_Default'}")
+    sub = res[res.Target == tag].copy()
+    best = sub.sort_values("Test_RMSE").iloc[0]
+    full_best = sub[sub.Features == "full"].sort_values("Test_RMSE").iloc[0]
+
+    tiles([
+        ("Best model", best["Model"], f"on {int(best['n_features'])} selected features", True),
+        ("Test RMSE", f"{best.Test_RMSE:.4f}", f"MAE {best.Test_MAE:.4f}", False),
+        ("Test R²", f"{best.Test_R2:.3f}", f"vs {full_best.Test_R2:.3f} using all 200", False),
+        ("Tuning time", f"{best.fit_seconds:.0f}s", f"vs {full_best.fit_seconds:.0f}s using all 200", False),
+    ])
+
+    st.markdown(T.section("Full vs selected features"), unsafe_allow_html=True)
+    c1, c2 = st.columns(2, gap="medium")
+    for col, metric, title, fmt in (
+        (c1, "Test_RMSE", "Test RMSE, lower is better", ".4f"),
+        (c2, "Test_R2", "Test R², higher is better", ".3f"),
+    ):
+        with col:
+            st.markdown(f"**{title}**")
+            models = ["RandomForest", "XGBoost"]
+            fig = go.Figure()
+            for fs, colour, label in (("full", T.NEUTRAL_MARK, "all 200 features"),
+                                      ("selected", T.SERIES_1, "selected features")):
+                vals = [float(sub[(sub.Model == m) & (sub.Features == fs)][metric].iloc[0]) for m in models]
+                fig.add_trace(go.Bar(
+                    x=models, y=vals, name=label, marker_color=colour,
+                    marker_line_color=T.SURFACE, marker_line_width=2,
+                    text=[format(v, fmt) for v in vals], textposition="outside",
+                    textfont=dict(size=11, color=T.INK_2),
+                    hovertemplate="%{x}<br>%{y:.4f}<extra></extra>"))
+            plot(fig, 340, barmode="group", bargap=0.34, bargroupgap=0.06)
+
+    st.markdown(
+        T.note(
+            "✓ Selection won every single time",
+            "Selection improved both models on both targets, on cross-validation "
+            "and on the held-out test set. Random Forest gained most: on all 200 "
+            "features it drew about 60 candidates at each split, and with most "
+            "features being noise, many splits went to features that only looked "
+            "useful by chance. With a handful of strong features, every candidate "
+            "carries signal. Tuning also ran far faster.",
+            "good",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(T.section("All configurations"), unsafe_allow_html=True)
+    st.dataframe(
+        sub[["Model", "Features", "n_features", "CV_RMSE_mean", "CV_RMSE_sd",
+             "Test_RMSE", "Test_MAE", "Test_R2"]].rename(columns={
+                 "n_features": "n feat", "CV_RMSE_mean": "CV RMSE", "CV_RMSE_sd": "CV sd",
+                 "Test_RMSE": "Test RMSE", "Test_MAE": "Test MAE", "Test_R2": "Test R²"}).round(4),
+        hide_index=True, width="stretch")
+
+    st.markdown(T.section("Predicted vs actual, held-out test set"), unsafe_allow_html=True)
+    target = PD_COL if tag == "PD" else LGD_COL
+    model_name = st.radio("Model", ["XGBoost", "RandomForest"], horizontal=True)
+    bundle = get_model(model_name, target, "selected")
+    _, X_te, _, y_te = get_split(target)
+    pred = bundle["model"].predict(X_te[bundle["features"]])
+
+    lo = float(min(y_te.min(), pred.min()))
+    hi = float(max(y_te.max(), pred.max()))
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=[lo, hi], y=[lo, hi], mode="lines", name="perfect prediction",
+        line=dict(dash="dash", color=T.AXIS, width=1.5), hoverinfo="skip"))
+    fig.add_trace(go.Scatter(
+        x=y_te, y=pred, mode="markers", name="test loans",
+        marker=dict(size=8, color=T.SERIES_1, opacity=0.55,
+                    line=dict(width=1, color=T.SURFACE)),
+        hovertemplate="actual %{x:.3f}<br>predicted %{y:.3f}<extra></extra>"))
+    plot(fig, 440, xaxis_title=f"actual {target}", yaxis_title="predicted")
+    st.caption(
+        "Points sit flatter than the diagonal: the classic shrinkage pattern. "
+        "Extreme borrowers are pulled toward the mean, so the riskiest loans are "
+        "systematically under-predicted rather than randomly mis-predicted."
+    )
+
+    with st.expander("Tuned hyperparameters"):
+        for _, row in sub.iterrows():
+            st.markdown(f"**{row['Model']} · {row['Features']} features**")
+            st.json(json.loads(row["best_params"]), expanded=False)
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 
@@ -522,6 +628,7 @@ ROUTES = {
     "Overview": page_overview,
     "Data Explorer": page_data,
     "Feature Selection": page_selection,
+    "Model Performance": page_performance,
 }
 
 try:
