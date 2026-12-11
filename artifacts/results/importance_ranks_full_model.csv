@@ -1,0 +1,14 @@
+Target,Feature,Rank among all 200,Importance
+LGD,Feature_4,1,0.0264
+LGD,Feature_11,2,0.0235
+LGD,Feature_19,4,0.0167
+LGD,Feature_105,5,0.0138
+LGD,Feature_112,6,0.0132
+PD,Feature_2,1,0.0421
+PD,Feature_5,2,0.033
+PD,Feature_9,4,0.0241
+PD,Feature_14,5,0.0203
+PD,Feature_103,8,0.0124
+PD,Feature_108,16,0.0095
+PD,Feature_116,23,0.0081
+PD,Feature_95,24,0.008
