@@ -26,7 +26,7 @@ from sklearn.linear_model import LassoCV, ElasticNetCV
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .config import ALL_FEATURES, SEED
+from .config import SEED
 from .modeling import (
     coefficients,
     cv_metrics,

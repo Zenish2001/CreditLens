@@ -191,7 +191,7 @@ st.sidebar.markdown(
 # ---------------------------------------------------------------------------
 
 def page_overview() -> None:
-    df, sel = get_raw(), get_selected()["features"]
+    sel = get_selected()["features"]
     header(
         "Final Project",
         "Default Probability &amp; Loss Given Default",
