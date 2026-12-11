@@ -770,6 +770,125 @@ def page_shap_ablation() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Risk Calculator
+# ---------------------------------------------------------------------------
+
+def page_calculator() -> None:
+    header(
+        "Live scoring",
+        "Risk Calculator",
+        "Price a single loan. Adjust the drivers the models actually use and both "
+        "re-score instantly. Because the PD and LGD feature sets are disjoint, "
+        "moving a PD driver leaves LGD untouched, and vice versa.",
+    )
+
+    df = get_raw()
+    sel = get_selected()["features"]
+    with SIDEBAR_SLOT:
+        model_name = st.radio("Scoring model", ["XGBoost", "RandomForest"], horizontal=True)
+    pd_bundle = get_model(model_name, PD_COL, "selected")
+    lgd_bundle = get_model(model_name, LGD_COL, "selected")
+
+    c1, c2 = st.columns([3, 1], gap="medium")
+    preset = c1.radio("Starting profile", ["Dataset median", "Random borrower"], horizontal=True)
+    if preset == "Random borrower":
+        if "row_idx" not in st.session_state:
+            st.session_state.row_idx = int(np.random.randint(len(df)))
+        if c2.button("Draw another", width="stretch"):
+            st.session_state.row_idx = int(np.random.randint(len(df)))
+        base = df.iloc[st.session_state.row_idx]
+        c1.caption(f"Borrower #{st.session_state.row_idx} from the dataset.")
+        profile = f"row{st.session_state.row_idx}"
+    else:
+        base = df[ALL_FEATURES].median()
+        profile = "median"
+
+    values: dict[str, float] = {}
+    tab_pd, tab_lgd = st.container(border=True).tabs(
+        [f"PD drivers ({len(sel[PD_COL])})", f"LGD drivers ({len(sel[LGD_COL])})"])
+
+    # A keyed widget ignores a changed default value after its first render, so
+    # the profile goes into the key: a new profile gets fresh widgets at its values.
+    def controls(container, feats, prefix):
+        with container:
+            cols = container.columns(2, gap="medium")
+            for i, f in enumerate(feats):
+                key = f"{prefix}_{f}_{profile}"
+                with cols[i % 2]:
+                    if f in BINARY_SET:
+                        values[f] = float(st.radio(f, [0, 1], index=int(base[f]), key=key,
+                                                   horizontal=True))
+                    else:
+                        lo, hi = float(df[f].min()), float(df[f].max())
+                        values[f] = float(st.slider(f, lo, hi, float(base[f]),
+                                                    step=(hi - lo) / 200, key=key))
+
+    controls(tab_pd, sel[PD_COL], "pd")
+    controls(tab_lgd, sel[LGD_COL], "lgd")
+
+    row = pd.Series(base[ALL_FEATURES], index=ALL_FEATURES).astype(float)
+    for k, v in values.items():
+        row[k] = v
+    frame = row.to_frame().T
+
+    pd_hat = float(np.clip(pd_bundle["model"].predict(frame[pd_bundle["features"]])[0], 0, 1))
+    lgd_hat = float(np.clip(lgd_bundle["model"].predict(frame[lgd_bundle["features"]])[0], 0, 1))
+
+    st.markdown(T.section("Exposure"), unsafe_allow_html=True)
+    ead = st.number_input(
+        "Exposure at Default (EAD)", min_value=1_000.0, max_value=10_000_000.0,
+        value=float(DEFAULT_EAD), step=5_000.0, format="%0.0f",
+        help="Not present in the dataset. Supply the loan's outstanding exposure.")
+    el = pd_hat * lgd_hat * ead
+
+    q90, q25 = df[PD_COL].quantile(0.90), df[PD_COL].quantile(0.25)
+    if pd_hat > q90:
+        pill, pill_bg, pill_fg, icon = "High risk", "rgba(58,16,17,.88)", T.CRITICAL_TEXT, "▲"
+    elif pd_hat < q25:
+        pill, pill_bg, pill_fg, icon = "Low risk", "rgba(9,44,16,.88)", T.SUCCESS_TEXT, "▼"
+    else:
+        pill, pill_bg, pill_fg, icon = "Moderate risk", "rgba(60,44,6,.88)", T.WARNING_TEXT, "●"
+
+    st.markdown(T.section("Result"), unsafe_allow_html=True)
+    h1, h2 = st.columns([2, 3], gap="medium")
+    with h1:
+        st.markdown(
+            f'<div class="cr-hero cr-glowing">{T.GLOW}<div class="cr-hero-label">Expected Loss</div>'
+            f'<div class="cr-hero-value">${el:,.0f}</div>'
+            f'<div class="cr-hero-note">{el/ead:.2%} of ${ead:,.0f} exposure</div>'
+            f'<div style="margin-top:.9rem"><span class="cr-pill" '
+            f'style="background:{pill_bg};color:{pill_fg}">{icon}&nbsp; {pill}</span></div></div>',
+            unsafe_allow_html=True,
+        )
+    with h2:
+        tiles([
+            ("Probability of Default", f"{pd_hat:.1%}", f"portfolio mean {df[PD_COL].mean():.1%}", True),
+            ("Loss Given Default", f"{lgd_hat:.1%}", f"portfolio mean {df[LGD_COL].mean():.1%}", True),
+        ])
+        st.markdown("<div style='height:.7rem'></div>", unsafe_allow_html=True)
+        st.latex(rf"EL = {pd_hat:.4f} \times {lgd_hat:.4f} \times {ead:,.0f} = {el:,.0f}")
+
+    st.markdown(T.section("Where this borrower sits"), unsafe_allow_html=True)
+    pct = float((df[PD_COL] < pd_hat).mean())
+    fig = go.Figure()
+    fig.add_trace(go.Histogram(
+        x=df[PD_COL], nbinsx=46, marker_color=T.NEUTRAL_MARK,
+        marker_line_color=T.SURFACE, marker_line_width=1, name="portfolio",
+        hovertemplate="PD %{x:.3f}<br>%{y} loans<extra></extra>"))
+    fig.add_vline(x=pd_hat, line_color=T.SERIES_1, line_width=3,
+                  annotation_text=f"this loan · {pct:.0%} percentile",
+                  annotation_font=dict(size=11, color=T.SERIES_1))
+    plot(fig, 300, xaxis_title="Default_Probability across the portfolio",
+         yaxis_title="loans", showlegend=False)
+
+    st.caption(
+        "Features outside the two selected driver sets stay at the chosen "
+        "profile's values. The models consume only the selected features, so "
+        "those columns cannot affect the prediction."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 
@@ -779,6 +898,7 @@ ROUTES = {
     "Feature Selection": page_selection,
     "Model Performance": page_performance,
     "SHAP & Ablation": page_shap_ablation,
+    "Risk Calculator": page_calculator,
 }
 
 try:
