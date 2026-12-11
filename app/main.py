@@ -902,7 +902,33 @@ ROUTES = {
 }
 
 try:
-    ROUTES.get(page, lambda: st.info("This page is not built yet."))()
+    ROUTES[page]()
 except FileNotFoundError as exc:
     st.error(f"Missing artifact: {exc}")
     st.caption("Run the notebooks in order to regenerate the artifacts.")
+
+# Page-switch behaviour: start the new page at the top, replay the entrance
+# animation on elements Streamlit reused from the previous page, and on phones
+# close the overlay sidebar so the chosen page is actually visible. Streamlit
+# re-runs this script whenever it remounts the element (e.g. a widget change
+# adds rows above it), so it remembers the last page and acts only on a switch.
+_PAGE_SWITCH_JS = """<script data-page="__SLUG__">
+(() => {
+  if (window.__crPage === "__SLUG__") return;
+  window.__crPage = "__SLUG__";
+  const main = document.querySelector('[data-testid="stMain"]');
+  if (main) {
+    main.scrollTo({ top: 0, behavior: "instant" });
+    for (const a of main.getAnimations({ subtree: true })) {
+      if (a.animationName === "crRise") { a.cancel(); a.play(); }
+    }
+  }
+  const sidebar = document.querySelector('[data-testid="stSidebar"]');
+  if (window.matchMedia("(max-width: 768px)").matches
+      && sidebar && sidebar.getAttribute("aria-expanded") === "true") {
+    document.querySelector('[data-testid="stSidebarCollapseButton"] button')?.click();
+  }
+})();
+</script>"""
+st.html(T.BACKGROUND_JS + _PAGE_SWITCH_JS.replace("__SLUG__", NAV[page][1]),
+        unsafe_allow_javascript=True)
