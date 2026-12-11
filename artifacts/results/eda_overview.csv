@@ -1,0 +1,8 @@
+Property,Observed,Spec,Matches spec
+Observations,"1,000","1,000",yes
+Total columns,202,202,yes
+Numeric features,100,100,yes
+Binary features,100,100,yes
+Target variables,2,2,yes
+Missing values,0,0,yes
+Duplicate rows,0,0,yes
