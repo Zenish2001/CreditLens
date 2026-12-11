@@ -277,11 +277,121 @@ def page_overview() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Data Explorer
+# ---------------------------------------------------------------------------
+
+def page_data() -> None:
+    df = get_raw()
+    header(
+        "Step 01",
+        "Data Explorer",
+        "1,000 borrowers, 202 columns, no missing values and no duplicate rows. "
+        "Both targets are continuous, so this is a regression problem throughout.",
+    )
+
+    r = df[PD_COL].corr(df[LGD_COL])
+    tiles([
+        ("Observations", "1,000", "no missing · no duplicates", False),
+        ("PD mean", f"{df[PD_COL].mean():.3f}", f"range {df[PD_COL].min():.3f}–{df[PD_COL].max():.3f}", False),
+        ("LGD mean", f"{df[LGD_COL].mean():.3f}", f"range {df[LGD_COL].min():.3f}–{df[LGD_COL].max():.3f}", False),
+        ("corr(PD, LGD)", f"{r:+.3f}", "effectively independent", True),
+    ])
+
+    st.markdown(T.section("Target distributions"), unsafe_allow_html=True)
+    c1, c2 = st.columns(2, gap="medium")
+    for col, target, colour in ((c1, PD_COL, T.SERIES_1), (c2, LGD_COL, T.SERIES_2)):
+        with col:
+            st.markdown(f"**{TARGET_SHORT[target]}** · `{target}`")
+            fig = go.Figure()
+            fig.add_trace(go.Histogram(
+                x=df[target], nbinsx=44, marker_color=colour,
+                marker_line_color=T.SURFACE, marker_line_width=1,
+                hovertemplate="%{x:.3f}<br>%{y} loans<extra></extra>"))
+            m = float(df[target].mean())
+            # Sit the label above the plot frame: inside, it lands on the tallest
+            # bar whenever the mean falls near the mode (it does for LGD).
+            fig.add_vline(x=m, line_dash="dot", line_color=T.INK_2, line_width=1.5,
+                          annotation_text=f"mean {m:.3f}",
+                          annotation_position="top", annotation_yref="paper",
+                          annotation_y=1.0, annotation_yanchor="bottom",
+                          annotation_font=dict(size=11, color=T.INK_2))
+            plot(fig, 300, xaxis_title=target, yaxis_title="loans", showlegend=False,
+                 margin=dict(l=8, r=8, t=24, b=8))
+
+    st.markdown(
+        T.note(
+            "PD is not a 0/1 label",
+            "It is a continuous, right-skewed rate in (0, 1), so the task is "
+            "<b>regression</b>, matching the guideline's wording. LGD is also a "
+            "rate in (0, 1): the guideline calls it 'positive continuous', but "
+            "empirically it runs 0.059–0.947, the standard LGD convention.",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(T.section("Univariate signal screen"), unsafe_allow_html=True)
+    c1, c2 = st.columns(2, gap="medium")
+    target = c1.radio("Target", TARGETS, horizontal=True, key="target_data",
+                      format_func=lambda t: f"{TARGET_SHORT[t]} · {t}")
+    k = c2.slider("Features shown", 5, 40, 15)
+
+    screen = get_csv("eda_correlation_screen.csv")
+    sel = get_selected()["features"][target]
+    key = "abs_PD" if target == PD_COL else "abs_LGD"
+    top = screen.sort_values(key, ascending=False).head(k).iloc[::-1]
+    noise = 1.96 / np.sqrt(len(df))
+
+    fig = go.Figure()
+    fig.add_vrect(x0=-noise, x1=noise, fillcolor=T.NEUTRAL_MARK, opacity=0.5, line_width=0,
+                  layer="below")
+    for kind, colour in (("numeric", T.SERIES_1), ("binary", T.SERIES_2)):
+        sub = top[top["kind"] == kind]
+        if sub.empty:
+            continue
+        fig.add_trace(go.Bar(
+            x=sub[f"corr_{target}"], y=sub.index, orientation="h", name=kind,
+            marker_color=colour, marker_line_color=T.SURFACE, marker_line_width=1,
+            hovertemplate="%{y}<br>r = %{x:.3f}<extra></extra>"))
+    fig.add_vline(x=0, line_color=T.AXIS, line_width=1)
+    plot(fig, 30 * k + 95, xaxis_title="Pearson correlation with target",
+         barmode="overlay", bargap=0.34)
+
+    st.caption(
+        f"Shaded band is ±1.96/√n ≈ ±{noise:.3f}, where a pure-noise feature's "
+        "correlation lands 95% of the time. This screen is linear, so it "
+        "understates any feature acting only through curvature."
+    )
+    st.markdown(
+        f"**Selected for {TARGET_SHORT[target]}:** &nbsp;{T.chips(sel, BINARY_SET)}",
+        unsafe_allow_html=True,
+    )
+
+    with st.expander("Scale audit: why standardization is mandatory"):
+        scale = get_csv("eda_scale_audit.csv")
+        if scale is not None:
+            ratio = scale["std"].max() / scale["std"].min()
+            st.markdown(
+                f"The 100 numeric features span standard deviations from "
+                f"**{scale['std'].min():.2f}** to **{scale['std'].max():.2f}**, a "
+                f"**{ratio:.0f}× range**. L1/L2 penalties act on raw coefficient "
+                "magnitude, so unscaled, the penalty would fall almost entirely on "
+                "the small-scale columns regardless of how predictive they are. "
+                "Every penalized model is wrapped in `Pipeline(StandardScaler → model)`, "
+                "refit inside each CV fold."
+            )
+            st.dataframe(scale.head(6).round(3), width="stretch")
+
+    with st.expander("Browse the raw data"):
+        st.dataframe(df.head(200), width="stretch", height=380)
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 
 ROUTES = {
     "Overview": page_overview,
+    "Data Explorer": page_data,
 }
 
 try:
