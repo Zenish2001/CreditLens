@@ -386,12 +386,142 @@ def page_data() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Feature Selection
+# ---------------------------------------------------------------------------
+
+def page_selection() -> None:
+    header(
+        "Step 02",
+        "Feature Selection",
+        "Ridge, LASSO, ElasticNet and Least Angle Regression, then bootstrap "
+        "stability selection, which turns an unstable single fit into a decision.",
+    )
+
+    target = st.radio("Target", TARGETS, horizontal=True, key="target_features",
+                      format_func=lambda t: f"{TARGET_SHORT[t]} · {t}")
+    tag = TARGET_SHORT[target]
+    sel_all = get_selected()
+    feats = sel_all["features"][target]
+    perf = get_csv(f"selector_performance_{tag}.csv")
+    stab = get_csv(f"stability_{tag}.csv")
+
+    tiles([
+        ("Retained", f"{len(feats)} / 200", f"{len(feats)/200:.1%} of candidates", True),
+        ("Stability threshold", f"{sel_all['threshold']:.0%}", "of bootstrap subsamples", False),
+        ("Subsamples", f"{sel_all['n_boot']}", "50% draws · α re-chosen each time", False),
+        ("LASSO kept at CV <span class='keep-case'>α</span>", f"{int(perf.loc['LASSO','n_selected'])}", "before stability filtering", False),
+    ])
+
+    st.markdown(T.section("The four selection methods"), unsafe_allow_html=True)
+    show = perf[["n_selected", "alpha", "CV_RMSE_mean", "CV_MAE_mean", "CV_R2_mean"]].rename(
+        columns={"n_selected": "Features kept", "alpha": "CV-chosen α",
+                 "CV_RMSE_mean": "CV RMSE", "CV_MAE_mean": "CV MAE", "CV_R2_mean": "CV R²"})
+    st.dataframe(show.round(4), width="stretch")
+    st.markdown(
+        T.note(
+            "Ridge is the control, not a competitor",
+            "L2 shrinks coefficients but never to zero, so Ridge cannot select: "
+            "it keeps all 200, and each noise column adds a little variance to "
+            "every prediction. Meanwhile <code>ElasticNetCV</code> independently "
+            "chose <code>l1_ratio = 1.0</code>, meaning it <i>became</i> LASSO: "
+            "with no correlated feature groups in this data, its ridge component "
+            "had nothing to do. That is a finding, not a null result.",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(T.section("Bootstrap stability selection"), unsafe_allow_html=True)
+    top = stab.sort_values("LASSO", ascending=False).head(16).iloc[::-1]
+    thr = sel_all["threshold"]
+    kept = top["LASSO"] >= thr
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=top["LASSO"], y=top.index, orientation="h",
+        marker_color=[T.SERIES_1 if k else T.NEUTRAL_MARK for k in kept],
+        marker_line_color=T.SURFACE, marker_line_width=1,
+        text=[f"{v:.2f}" for v in top["LASSO"]], textposition="outside",
+        textfont=dict(size=10, color=T.INK_2),
+        hovertemplate="%{y}<br>retained in %{x:.0%} of subsamples<extra></extra>"))
+    fig.add_vline(x=thr, line_dash="dash", line_color=T.INK, line_width=1.5,
+                  annotation_text=f"threshold {thr:.0%}", annotation_position="top",
+                  annotation_font=dict(size=11, color=T.INK))
+    plot(fig, 540, xaxis_title="fraction of subsamples that kept it",
+         xaxis_range=[0, 1.14], showlegend=False, margin=dict(l=8, r=8, t=24, b=8))
+    st.caption(
+        "Blue = retained · grey = rejected. Every bar is direct-labelled, so the "
+        "cut never rests on colour alone."
+    )
+
+    if target == PD_COL:
+        st.markdown(
+            T.note(
+                "⚠ An honest caveat, and how it resolved",
+                "<code>Feature_95</code> survives 81% against an 80% threshold, "
+                "with <code>Feature_104</code> (74%) and <code>Feature_64</code> "
+                "(72%) just below: the cut slices a shoulder, not a gap. The "
+                "drop-column ablation settled it: removing <code>Feature_95</code> "
+                "changes CV RMSE by −0.0018, zero within noise and the same "
+                "magnitude as adding a feature known to be pure noise. SHAP ranks "
+                "it last of eight. <b>PD really has 7 drivers.</b> The 8-feature "
+                "set stays as the headline because the rule was fixed in advance, "
+                "and carrying the extra feature costs nothing.",
+                "warn",
+            ),
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            T.note(
+                "✓ A clean separation",
+                "Five features sit at 98–100% and the next candidate drops to 66%. "
+                "Nothing lies near the threshold, so this cut is unambiguous.",
+                "good",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(T.section("The regularization path"), unsafe_allow_html=True)
+    alphas, coefs, names = get_lasso_path(target)
+    strong = np.argsort(np.abs(coefs).max(axis=1))[::-1][:8]
+    loga = np.log10(alphas)
+
+    fig = go.Figure()
+    for j in range(coefs.shape[0]):
+        if j not in strong:
+            fig.add_trace(go.Scatter(
+                x=loga, y=coefs[j], mode="lines", showlegend=False, hoverinfo="skip",
+                line=dict(color=T.NEUTRAL_MARK, width=1), opacity=0.55))
+    for rank, j in enumerate(strong):
+        fig.add_trace(go.Scatter(
+            x=loga, y=coefs[j], mode="lines", name=names[j],
+            line=dict(color=T.PATH_RAMP[rank % len(T.PATH_RAMP)], width=2),
+            hovertemplate=f"{names[j]}<br>log10(α) = %{{x:.2f}}<br>coef = %{{y:.4f}}<extra></extra>"))
+    cv_alpha = float(perf.loc["LASSO", "alpha"])
+    fig.add_vline(x=float(np.log10(cv_alpha)), line_dash="dash", line_color=T.INK,
+                  line_width=1.5, annotation_text=f"CV α = {cv_alpha:.4f}",
+                  annotation_font=dict(size=11, color=T.INK))
+    plot(fig, 430, xaxis_title="log10(α), higher = stronger penalty",
+         yaxis_title="standardized coefficient")
+    st.caption(
+        "Read right to left: at a heavy penalty every coefficient is zero, and as "
+        "the penalty relaxes, features enter one at a time, so order of entry "
+        "ranks usefulness. Grey lines are the ~190 features that never leave zero."
+    )
+
+    st.markdown(T.section("Final feature set"), unsafe_allow_html=True)
+    cons = get_csv(f"selection_consensus_{tag}.csv")
+    if cons is not None:
+        st.dataframe(cons.loc[feats].round(3), width="stretch")
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 
 ROUTES = {
     "Overview": page_overview,
     "Data Explorer": page_data,
+    "Feature Selection": page_selection,
 }
 
 try:
