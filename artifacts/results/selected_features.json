@@ -1,0 +1,24 @@
+{
+  "threshold": 0.8,
+  "n_boot": 300,
+  "seed": 42,
+  "features": {
+    "Default_Probability": [
+      "Feature_2",
+      "Feature_5",
+      "Feature_9",
+      "Feature_14",
+      "Feature_95",
+      "Feature_103",
+      "Feature_108",
+      "Feature_116"
+    ],
+    "Loss_Given_Default": [
+      "Feature_4",
+      "Feature_11",
+      "Feature_19",
+      "Feature_105",
+      "Feature_112"
+    ]
+  }
+}
