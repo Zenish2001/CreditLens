@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+.streamlit/secrets.toml
+
+# Full-feature models are only used in notebook 03 and are large; the app and
+# tests need just the selected-feature models, which are committed.
+artifacts/models/*_full.joblib
+docs/*.pdf
