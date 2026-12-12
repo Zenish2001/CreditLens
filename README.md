@@ -19,7 +19,7 @@ actually prices against.
 
 ```bash
 # 1. Environment (uv-managed, pinned)
-uv venv --python cpython-3.12-macos-aarch64 .venv
+uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 
 # macOS only: XGBoost needs the OpenMP runtime
@@ -38,7 +38,7 @@ large and are recreated by notebook 03.
 ## Tests
 
 ```bash
-.venv/bin/pip install pytest ruff
+uv pip install --python .venv/bin/python pytest ruff
 .venv/bin/python -m pytest
 ```
 
